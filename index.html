@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LeadFinder Prospecção</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #f8fafc; padding: 14px; }
+    .container { max-width: 600px; margin: 0 auto; }
+    h1 { font-size: 1.3rem; margin: 0 0 12px; color: #38bdf8; }
+    .card { background: #1e293b; border-radius: 12px; padding: 14px; margin-bottom: 14px; border: 1px solid #334155; }
+    label { display: block; font-size: 0.85rem; color: #94a3b8; margin-bottom: 4px; font-weight: 600; }
+    input, select, textarea { width: 100%; padding: 11px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; font-size: 0.95rem; margin-bottom: 10px; }
+    button { width: 100%; padding: 12px; border: none; border-radius: 8px; font-weight: bold; font-size: 1rem; cursor: pointer; }
+    .btn-search { background: #0284c7; color: #fff; }
+    .btn-search:disabled { background: #475569; }
+    #map { height: 220px; border-radius: 10px; margin-bottom: 14px; z-index: 1; }
+    .lead { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 14px; margin-bottom: 10px; }
+    .lead h3 { margin: 0 0 6px; font-size: 1.05rem; color: #f1f5f9; }
+    .lead p { margin: 3px 0; font-size: 0.88rem; color: #cbd5e1; }
+    .btn-wa { display: block; text-align: center; background: #22c55e; color: #052e16; text-decoration: none; font-weight: bold; padding: 11px; border-radius: 8px; margin-top: 10px; }
+    .no-phone { color: #f87171; font-size: 0.82rem; margin-top: 8px; display: block; }
+    .status { text-align: center; font-size: 0.9rem; color: #38bdf8; margin: 10px 0; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>📍 Prospectador B2B + WhatsApp</h1>
+
+    <div class="card">
+      <label>Cidade e Estado</label>
+      <input type="text" id="cidade" placeholder="Ex: Ouro Preto, MG" value="Ouro Preto, MG" />
+
+      <label>Nicho / Tipo de Local</label>
+      <select id="nicho">
+        <option value="restaurant">Restaurantes</option>
+        <option value="cafe">Cafeterias e Padarias</option>
+        <option value="hairdresser">Barbearias e Salões</option>
+        <option value="dentist">Dentistas e Clínicas</option>
+        <option value="car_repair">Oficinas Mecânicas</option>
+        <option value="supermarket">Supermercados e Mercearias</option>
+        <option value="pharmacy">Farmácias</option>
+        <option value="clothes">Lojas de Roupas</option>
+        <option value="gym">Academias</option>
+        <option value="hotel">Hotéis e Pousadas</option>
+      </select>
+
+      <label>Sua Mensagem (use {empresa} para o nome automático)</label>
+      <textarea id="mensagem" rows="3">Olá! Vi a {empresa} no mapa aqui da região e gostaria de apresentar uma proposta rápida para aumentar seus clientes. Podemos conversar?</textarea>
+
+      <button class="btn-search" id="btnBuscar" onclick="buscarEmpresas()">🔍 Filtrar Locais no Mapa</button>
+    </div>
+
+    <div id="map"></div>
+    <div id="status" class="status"></div>
+    <div id="resultados"></div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const map = L.map('map').setView([-20.3855, -43.5035], 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OpenStreetMap'
+    }).addTo(map);
+    let markers = [];
+
+    async function buscarEmpresas() {
+      const cidade = document.getElementById('cidade').value.trim();
+      const nicho = document.getElementById('nicho').value;
+      const msgTemplate = document.getElementById('mensagem').value;
+      const statusEl = document.getElementById('status');
+      const resEl = document.getElementById('resultados');
+      const btn = document.getElementById('btnBuscar');
+
+      if (!cidade) return alert('Digite o nome da cidade!');
+      btn.disabled = true;
+      resEl.innerHTML = '';
+      statusEl.innerText = 'Buscando coordenadas da cidade...';
+
+      try {
+        const geoRes = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(cidade)}&limit=1`);
+        const geoData = await geoRes.json();
+        if (!geoData.length) throw new Error('Cidade não encontrada.');
+
+        const lat = parseFloat(geoData[0].lat);
+        const lon = parseFloat(geoData[0].lon);
+        map.setView([lat, lon], 14);
+        markers.forEach(m => map.removeLayer(m));
+        markers = [];
+
+        statusEl.innerText = 'Filtrando empresas cadastradas no mapa...';
+
+        const query = `
+          [out:json][timeout:25];
+          (
+            node["shop"="${nicho}"](around:4000,${lat},${lon});
+            node["amenity"="${nicho}"](around:4000,${lat},${lon});
+            node["tourism"="${nicho}"](around:4000,${lat},${lon});
+            node["leisure"="${nicho}"](around:4000,${lat},${lon});
+          );
+          out body 40;
+        `;
+
+        const overRes = await fetch('https://overpass-api.de/api/interpreter', {
+          method: 'POST',
+          body: query
+        });
+        const overData = await overRes.json();
+        const locais = overData.elements.filter(e => e.tags && e.tags.name);
+
+        if (!locais.length) {
+          statusEl.innerText = 'Nenhum local encontrado para esse filtro nessa região.';
+          btn.disabled = false;
+          return;
+        }
+
+        statusEl.innerText = `${locais.length} empresas encontradas!`;
+
+        locais.forEach(item => {
+          const nome = item.tags.name;
+          const rua = item.tags['addr:street'] || 'Endereço não informado';
+          const num = item.tags['addr:housenumber'] || '';
+          const rawPhone = item.tags.phone || item.tags['contact:whatsapp'] || item.tags['contact:phone'] || '';
+          let cleanPhone = rawPhone.replace(/\D/g, '');
+          if (cleanPhone && !cleanPhone.startsWith('55') && cleanPhone.length >= 10) {
+            cleanPhone = '55' + cleanPhone;
+          }
+
+          const marker = L.marker([item.lat, item.lon]).addTo(map).bindPopup(`<b>${nome}</b>`);
+          markers.push(marker);
+
+          const textoFinal = msgTemplate.replace(/\{empresa\}/gi, nome);
+          const waLink = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(textoFinal)}`;
+
+          const card = document.createElement('div');
+          card.className = 'lead';
+          card.innerHTML = `
+            <h3>${nome}</h3>
+            <p>📍 ${rua} ${num}</p>
+            ${cleanPhone
+              ? `<p>📞 ${rawPhone}</p><a class="btn-wa" href="${waLink}" target="_blank">💬 Enviar no WhatsApp Business</a>`
+              : `<span class="no-phone">⚠️ Sem telefone cadastrado no mapa aberto</span>`
+            }
+          `;
+          resEl.appendChild(card);
+        });
+      } catch (err) {
+        statusEl.innerText = 'Erro ao buscar: ' + err.message;
+      }
+      btn.disabled = false;
+    }
+  </script>
+</body>
+</html>
